@@ -1,6 +1,6 @@
 ---
 name: walkthrough-video
-description: Make a narrated product or solution walkthrough video of a web app, end to end, with the user's cloned voice. Claude writes the script as a story file, then in parallel generates the voiceover (voice-clone skill) and drives the real app in Chrome to record each scene, then fits clips to the voice, adds exact zooms, notes, captions and ducked music in Remotion, and renders a draft and a final. Use when the user wants a demo, walkthrough, tutorial or "show the client how it works" video of an app we built, wants to turn an existing screen recording into a tighter narrated video, or says "make a video of this system". Not for talking-head reels (famous-reel-editor) or motion-graphics promos with no app footage (video-studio).
+description: Make a narrated product or solution walkthrough video of a web app, end to end, narrated in the Aidapt standard voice (Kokoro af_heart) or the user's cloned voice on request. Claude writes the script as a story file, then in parallel generates the voiceover (voice-clone skill) and drives the real app in Chrome to record each scene, then fits clips to the voice, adds exact zooms, notes, captions and ducked music in Remotion, and renders a draft and a final. Use when the user wants a demo, walkthrough, tutorial or "show the client how it works" video of an app we built, wants to turn an existing screen recording into a tighter narrated video, or says "make a video of this system". Not for talking-head reels (famous-reel-editor) or motion-graphics promos with no app footage (video-studio).
 ---
 
 # walkthrough-video
@@ -33,7 +33,16 @@ And always:
 - 2 to 4 camera moves per 10 s of app footage (the timeline counts them per scene).
 - A motion b-roll scene whenever there is no app screen. Never a plain text card.
 - Real numbers only, and only as labels on moving objects. Never a number counting up on its own.
-- Never slow the cloned voice down. The owner likes its natural pace.
+- Never slow the voice down. Keep its natural pace.
+- **The voice never runs ahead of the picture.** Every app scene with narration has `sayAt` (one second-mark per
+  line, in the joined clip) so a line starts only once its screen is visible. Check it on the stills, line by line.
+- **No dead time.** Cut ChatGPT "thinking", page loads and idle scrolls with clip `parts` (jump cuts). A scene
+  ends about 2 s after its last line; no silent stretch over ~4 s.
+- **Dashboards on desktop, phones for phone moments.** Cards and dashboards are recorded on desktop (they are
+  "tiny" on a phone); use phone clips only for push notifications and phone-only flows.
+- **Story frame for AI-inside-the-tool demos:** people copy files into ChatGPT and paste answers back into their
+  systems, and managers chase updates; putting the system inside ChatGPT removes the copying and the chasing.
+  Do not pitch it as "your current tool looks bad".
 
 ## Fixed decisions
 
@@ -41,7 +50,7 @@ And always:
 |---|---|
 | Capture | Playwright (`playwright-core`) driving installed Chrome, CDP screencast at 2x, fake cursor and click ripples, every step's box and time logged |
 | Login | A saved Chrome profile per app. The **user** signs in once by hand (`login.mjs`). Claude never types a real password. Test/demo credentials for staging may sit in `<project>/.env` and are typed with `typeEnv` |
-| Voice | `voice-clone` skill (Chatterbox, local, CPU, ~1 min per line). `voice: "none"` for captions only |
+| Voice | **Default: Kokoro `af_heart`** (female), the Aidapt standard for all demo videos (set 2026-12-16). Local, free, seconds per line: `engine/voice-kokoro.py`. `voice: "clone"` (voice-clone skill, the user's own voice, ~1 min per line) only when asked. `voice: "none"` for captions only |
 | Engine | Remotion 4 (installed in `ENG`), props from `build/timeline.json`, project folder is the public dir |
 | Fit | Narration sets scene length. Clip sped up to 1.35x max (`maxSpeed`) or slowed to 0.85x, then holds its last frame |
 | Look | The v2 visual system (`engine/src/motion/theme.ts`, `kit.tsx`): Plus Jakarta Sans display, Inter body, IBM Plex Sans Arabic in every stack; an animated backdrop (deep gradient, two drifting glows, dot grid, vignette); frosted glass cards; ease-out entrances. Colours from `brand` (preset `aidapt` by default, Aidapt Teal); `neutral` or a client `brand` override |
@@ -56,7 +65,7 @@ And always:
 | Captions | Plus Jakarta 40 px in a dark frosted pill, `dir="auto"` for Arabic. `sayAr` gives an Arabic caption per line while the voice stays English |
 | Output | Stills sheet (`stills.mjs`), then draft 540p + contact sheet for review; final 1080p master at -14 LUFS + 720p share copy |
 | Projects | `E:\Projects\Internal Projects\Video Studio\projects\YYYY-MM-DD-<name>\` (elsewhere: `./videos/`) |
-| Speed (i7 laptop, CPU) | Record ~real time. Voice ~1 min per line. Draft render ~4 min per video minute (measured), final ~2 to 3x the draft. An 8 min video: ~1 h voice (parallel with capture), ~30 min draft, ~1 h final |
+| Speed (i7 laptop, CPU) | Record ~real time. Kokoro voice: ~1 s per line (50 lines in about a minute); clone ~1 min per line. Draft render ~4 min per video minute (measured), final ~2 to 3x the draft. An 8 min video: ~1 h voice (parallel with capture), ~30 min draft, ~1 h final |
 
 ## Step 0: check setup (one command)
 
@@ -69,7 +78,7 @@ the `voice-clone` skill has its own Step 0. Optional proof the machine works: se
 ## Phase 1: intake and script (Gate)
 
 1. Ask only what is missing, in one message, with a default for each: audience; the one thing they must
-   remember; length (default 5 to 8 min); voice (clone, default) or none; brand (aidapt default); app URL
+   remember; length (default 4 to 6 min); voice (af_heart, default; clone on request) or none; brand (aidapt default); app URL
    and whether it is **staging/demo data** (required: recording clicks real buttons and saves real data);
    which login the app needs; claims that must not be made. Always also ask these three, as a quick pick:
    - **Background music:** none / `calm` (soft pad, default) / `focus` (darker pulse) / their own file
@@ -99,8 +108,19 @@ the `voice-clone` skill has its own Step 0. Optional proof the machine works: se
 
 Start both as soon as the script is approved:
 
-- **Voice (background):** `node "$ENG/prep-voice.mjs" <project>` writes `voice/script.txt`. Then run the
-  voice-clone skill's Step 4 with `--file <project>/voice/script.txt --out <project>/voice` (no `--join`).
+- **Voice:** `node "$ENG/prep-voice.mjs" <project>` writes `voice/script.txt`. Then
+  `"$KOKORO_PY" -I "$ENG/voice-kokoro.py" <project>` (default voice af_heart; `--voice`, `--speed`, `--only 3,7 --force`).
+  `KOKORO_PY` = a Python with `kokoro-onnx` and `soundfile` in its own venv (on the Aidapt laptop:
+  `E:/Projects/voice-cloning/.venv-kokoro/Scripts/python.exe`; do not install it into the clone venv, it upgrades numpy).
+  Models `kokoro-v1.0.onnx` + `voices-v1.0.bin` in `C:/models/kokoro` (or set `KOKORO_MODELS`).
+  Respell acronyms in `story.speak` ("PEB": "P E B"). For the user's cloned voice instead: the voice-clone skill's
+  Step 4 with `--file <project>/voice/script.txt --out <project>/voice` (no `--join`).
+- **Apps inside ChatGPT (desktop):** drive chatgpt.com in Claude in Chrome and record the Chrome window with
+  `ffmpeg -f gdigrab -offset_x X -offset_y Y -video_size WxH -i desktop ... raw/<name>.mkv` (mkv survives a hard stop).
+  Bring Chrome to the front first and close windows that cover it. Claude in Chrome draws overlays ("started
+  debugging" bar, "Claude is working here" badge, "Claude is active" pill over the message box, cursor labels):
+  crop them out with `clip.crop` / ffmpeg crop to the chat column; the question still shows as the sent bubble.
+  Then cut it into scenes with `clip.parts` and pin lines with `sayAt`.
   Tell the user the estimate (lines x 1 min). Add mispronounced words to `story.speak` (`"BA": "B A"`).
 - **Login (only if `app.profile` is set and the profile does not exist):** ask the user to run, or run
   for them: `node "$ENG/login.mjs" <profile> <url>`. A Chrome window opens, **the user signs in and closes

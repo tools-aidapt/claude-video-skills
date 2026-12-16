@@ -85,13 +85,22 @@ function sceneClip(scene) {
     const src = path.resolve(proj, c.file);
     if (!fs.existsSync(src)) die(`scene ${scene.id}: clip not found ${src}`);
     const out = path.join(proj, "raw", scene.id + ".mp4");
-    const spec = JSON.stringify({ src, in: c.in || 0, out: c.out || null });
+    const parts = Array.isArray(c.parts) && c.parts.length ? c.parts : null; // jump cuts: [[in, out], ...] joined in order
+    const spec = JSON.stringify({ src, in: c.in || 0, out: c.out || null, parts, crop: c.crop || null });
     const specFile = out + ".cut.json";
     if (!fs.existsSync(out) || !fs.existsSync(specFile) || fs.readFileSync(specFile, "utf8") !== spec) {
       fs.mkdirSync(path.dirname(out), { recursive: true });
-      const a = ["-ss", String(c.in || 0)];
-      if (c.out) a.push("-to", String(c.out));
-      ffmpeg([...a, "-i", src, "-an", "-vf", "fps=30,format=yuv420p", "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", out], `cut ${scene.id}`);
+      const crop = c.crop ? `crop=${c.crop.join(":")},` : "";
+      if (parts) {
+        // Cut the dead time (ChatGPT thinking, page loads) and join the kept ranges with hard cuts.
+        const chains = parts.map(([a, b], i) => `[0:v]trim=start=${a}:end=${b},setpts=PTS-STARTPTS,${crop}fps=30,format=yuv420p[p${i}]`);
+        const graph = `${chains.join(";")};${parts.map((_, i) => `[p${i}]`).join("")}concat=n=${parts.length}:v=1:a=0[v]`;
+        ffmpeg(["-i", src, "-an", "-filter_complex", graph, "-map", "[v]", "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", out], `cut ${scene.id} (${parts.length} parts)`);
+      } else {
+        const a = ["-ss", String(c.in || 0)];
+        if (c.out) a.push("-to", String(c.out));
+        ffmpeg([...a, "-i", src, "-an", "-vf", `${crop}fps=30,format=yuv420p`, "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", out], `cut ${scene.id}`);
+      }
       fs.writeFileSync(specFile, spec);
     }
     const view = probeSize(out);
@@ -198,9 +207,20 @@ for (const scene of story.scenes) {
     if (story.chapterCards === true) push({ kind: "card", role: "chapter", motion: { type: "chapter", beats: [0], cues: {}, props: { no: chapterNo, total: story.scenes.filter((s) => s.chapter).length, title: scene.chapter, sub: scene.chapterSub || "" } }, sounds: SFX_LEVEL !== "none" ? [{ src: SFX.whoosh, t: 0.05, vol: 0.16 }] : [] }, CHAPTER);
   }
   const lines = sceneLines(scene);
+  const clip = scene.motion || scene.board ? null : sceneClip(scene); // a motion/board scene ignores any old recording
+  // sayAt: for each line, the second in the clip (after parts are joined, at clipRate) where its screen is visible.
+  // A line never starts before that moment, so the voice can never run ahead of the picture.
+  const sayAt = clip && Array.isArray(scene.sayAt) ? scene.sayAt : null;
+  const clipRate = scene.clipRate || 1;
   let acc = LEAD;
-  const lineAt = lines.map((l) => { const a = acc; acc += l.dur + GAP; return a; });
-  const speak = lines.reduce((a, l) => a + l.dur, 0) + GAP * Math.max(0, lines.length - 1);
+  const lineAt = lines.map((l, i) => {
+    const want = sayAt && sayAt[i] != null ? sayAt[i] / clipRate : null;
+    const a = want != null ? Math.max(acc, want) : acc;
+    if (want != null && a - want > 2) warnings.push(`scene ${scene.id} line ${i + 1}: starts ${(a - want).toFixed(1)}s after its screen (previous line is long). Shorten the previous line or move sayAt.`);
+    acc = a + l.dur + GAP;
+    return a;
+  });
+  const speak = acc - GAP - LEAD;
   let dur = LEAD + speak + TAIL;
   // When a word is spoken (scene seconds), estimated from its position in the line. For atWord cues.
   const wordTime = (word) => {
@@ -216,17 +236,17 @@ for (const scene of story.scenes) {
   const sounds = [];
   const sfx = (name, t, vol) => { if (SFX_LEVEL !== "none" && t != null && t >= 0) sounds.push({ src: SFX[name], t: +t.toFixed(3), vol }); };
   const lots = SFX_LEVEL === "lots";
-  const clip = scene.motion || scene.board ? null : sceneClip(scene); // a motion/board scene ignores any old recording
   let seg = { kind: "scene", id: scene.id };
   if (clip) {
     const len = clip.dur;
-    let rate = len / dur;
-    if (rate > MAX_RATE) {
+    let rate = sayAt ? clipRate : len / dur;
+    if (!sayAt && rate > MAX_RATE) {
       warnings.push(`scene ${scene.id}: clip ${len.toFixed(1)}s vs narration ${dur.toFixed(1)}s, played at ${MAX_RATE}x and the scene runs ${(len / MAX_RATE - dur).toFixed(1)}s longer than the voice. Add a line or trim steps.`);
       rate = MAX_RATE;
       dur = len / rate;
     }
     rate = Math.max(rate, MIN_RATE);
+    if (sayAt) dur = Math.max(dur, len / rate + 0.4); // synced scenes: the clip plays whole at its own pace
     const playDur = len / rate;
     if (playDur < dur - 1.5) warnings.push(`scene ${scene.id}: clip ends ${(dur - playDur).toFixed(1)}s before the voice; last frame holds. Add steps or waits if that looks static.`);
     const evts = clip.events.map((e) => ({ ...e, t: +(e.t / rate).toFixed(3) }));
@@ -357,14 +377,13 @@ for (const scene of story.scenes) {
     report.push(`  ${scene.id.padEnd(14)} ${dur.toFixed(1).padStart(5)}s  (motion: statement)`);
   }
   const voice = [], captions = [];
-  let t = LEAD;
-  for (const l of lines) {
+  for (const [i, l] of lines.entries()) {
+    const t = lineAt[i];
     if (l.src) {
       voice.push({ src: l.src, at: +t.toFixed(3) });
       voiceSpans.push([+(frame / FPS + t).toFixed(3), +(frame / FPS + t + l.dur).toFixed(3)]);
     }
     captions.push(...captionGroups(l.cap || l.text, t, l.dur));
-    t += l.dur + GAP;
   }
   seg.voice = voice;
   seg.captions = story.captions === false ? [] : captions;

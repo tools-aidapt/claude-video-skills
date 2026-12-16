@@ -22,7 +22,7 @@ const story = {
   subtitle: "Who it is for, in one line",
   brand: { preset: "aidapt" },
   watermark: "Demo data",
-  voice: "clone",
+  voice: "kokoro",
   music: "calm",
   sfx: "few",
   frame: true,

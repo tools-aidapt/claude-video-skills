@@ -10,7 +10,7 @@ A complete working example: `engine/selftest/story.json`.
   "subtitle": "One sale, from the shop counter to the dashboard",
   "brand": { "preset": "aidapt" },         // or "neutral", or override: accent, accent2, warm, bg, bg2, text, muted, label, logo ("assets/logo.png")
   "watermark": "Demo data",                // small label bottom left, "" for none
-  "voice": "clone",                        // "none" = captions only, timing estimated at 150 words a minute
+  "voice": "kokoro",                       // default: Kokoro af_heart (engine/voice-kokoro.py). "clone" = voice-clone skill. "none" = captions only, timing estimated at 150 words a minute
   "captions": true,
   "music": "calm",                         // "calm" | "focus" (generated beds) | "assets/track.mp3" | "none". Ducked under the voice
   "musicVolume": 0.22, "musicDuck": 0.07,  // optional fine tuning
@@ -143,6 +143,29 @@ zoom instead of pumping back to 1x. Notes: 2 to 5 words.
 `in`/`out` are seconds in the source, `zooms[].t` is seconds after `in`, and `box` is
 `[x, y, width, height]` in the source video's pixels. A contact sheet helps find them:
 `ffmpeg -ss <in> -to <out> -i <file> -vf fps=1,scale=480:-2,tile=6x4 sheet.jpg`.
+
+### Jump cuts and voice sync (use these on every recorded ChatGPT scene)
+
+```json
+{
+  "id": "d2-holdup",
+  "say": ["Who is holding things up?", "Contracts is the bottleneck, with three of six."],
+  "sayAt": [0.3, 4.5],
+  "clip": { "file": "raw/desk1c.mp4", "parts": [[137, 150], [164, 170]], "crop": [1300, 900, 340, 110],
+            "zooms": [{ "t": 5, "box": [240, 100, 820, 420], "scale": 1.35 }] }
+}
+```
+- `parts`: source ranges `[in, out]` joined in order with hard cuts. Use it to drop ChatGPT "thinking", page
+  loads and idle time. `zooms[].t` and `sayAt` count in the **joined** clip.
+- `crop`: `[w, h, x, y]` in source pixels, applied before joining (removes browser overlays).
+- `sayAt`: one number per `say` line, the second in the joined clip where that line's screen is visible. A line
+  never starts before it; the clip then plays at `clipRate` (default 1) instead of being stretched to the voice,
+  and the scene lasts until the clip ends. The timeline warns if a line starts more than 2 s late (the previous
+  line is too long). Without `sayAt`, lines run back to back from the scene start and the clip is sped up or
+  slowed to fit: fine for short single-screen scenes, but it is how voice ends up ahead of the picture.
+- Pick `parts` and `sayAt` from a contact sheet with real timestamps:
+  `ffmpeg -i <file> -vf "fps=1/3,scale=240:-2,drawtext=text='%{pts\:flt\:0}':x=4:y=4:fontsize=18:fontcolor=white:box=1:boxcolor=black,tile=10x8" sheet-%d.jpg`
+  then confirm each cut point with single frames (`-ss <t> -frames:v 1`).
 
 ## A whiteboard scene (explain by drawing)
 
