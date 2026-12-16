@@ -24,6 +24,9 @@ const raw = final
 const q = (x) => `"${x}"`; // shell: true (needed for npx on Windows) splits unquoted paths at spaces
 const rArgs = ["remotion", "render", "src/index.ts", "Walkthrough", q(raw), `--props=${q(props)}`, `--public-dir=${q(proj)}`, "--log=error", "--crf=" + (final ? 18 : 26)];
 if (!final) rArgs.push("--scale=0.5");
+// Long 1080p renders on a laptop CPU can stall one frame for over 30 s (big video clips): wait longer, fewer workers.
+rArgs.push("--timeout=180000");
+if (final) rArgs.push("--concurrency=" + (process.env.WT_CONCURRENCY || 2));
 console.log(`Rendering ${final ? "final 1080p" : "draft 540p"} -> ${path.relative(proj, raw)}`);
 const t0 = Date.now();
 const r = spawnSync("npx", rArgs, { cwd: ENGINE, stdio: "inherit", shell: true });
